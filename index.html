@@ -1,0 +1,1083 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+
+<head>
+    <meta charset="UTF-8" />
+    <!-- 針對 iPad 觸控與全螢幕比例最佳化 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>中一科學：能量與熱傳遞</title>
+
+    <!-- 載入 Tailwind CSS 與字體 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&family=Nunito:wght@700;900&display=swap"
+        rel="stylesheet">
+
+    <!-- 對應程式碼中的 React 與 lucide-react 套件 -->
+    <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@18.3.1",
+      "react-dom/client": "https://esm.sh/react-dom@18.3.1/client",
+      "lucide-react": "https://esm.sh/lucide-react@0.460.0?external=react"
+    }
+  }
+  </script>
+
+    <!-- 載入瀏覽器端 JSX 編譯器 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+
+<body class="bg-slate-900 overflow-hidden">
+    <div id="root"></div>
+
+    <script type="text/babel" data-type="module">
+    import React, { useState, useEffect } from 'react';
+    import { Play, RotateCcw, Check, X, Timer, Zap, UserPlus, Rocket, Flame, Volume2, Activity, ArrowRight, Home, CircleDot, Wifi, Sun, Shield } from 'lucide-react';
+
+    const QUESTIONS = [
+        { q: "燃料內儲存的是？", left: "化學能", right: "勢能", answer: "left" },
+        { q: "高度愈高的物體擁有愈多？", left: "勢能", right: "動能", answer: "left" },
+        { q: "哪種表面是不良的輻射吸收體？", left: "黑色的表面", right: "銀色的表面", answer: "right" },
+        { q: "熱的良好導體是？", left: "金屬", right: "塑膠", answer: "left" },
+        { q: "液體和氣體是熱的 ______導體", left: "良好", right: "不良", answer: "right" },
+        { q: "哪種熱傳遞方式能在真空中進行？", left: "對流", right: "輻射", answer: "right" },
+        { q: "對流時，冷的液體會向哪裡移動？", left: "上升", right: "下降", answer: "right" }
+    ];
+
+    const TIME_PER_QUESTION = 10; // 每題 10 秒
+    const TOTAL_STUDENTS = 33; // 班上總人數
+
+    export default function App() {
+        const [gameState, setGameState] = useState('menu');
+        const [currentIdx, setCurrentIdx] = useState(0);
+        const [score, setScore] = useState(0);
+        const [timeLeft, setTimeLeft] = useState(TIME_PER_QUESTION);
+        const [feedback, setFeedback] = useState(null);
+        const [selectedSide, setSelectedSide] = useState(null);
+
+        // 抽學生相關 state（加入不重複機制）
+        const [pickedStudent, setPickedStudent] = useState(null);
+        const [isPicking, setIsPicking] = useState(false);
+        const [displayNumber, setDisplayNumber] = useState(1);
+        const [drawnStudents, setDrawnStudents] = useState([]); // 紀錄已被抽中的學生
+
+        // 第二部分動畫 state
+        const [animStep, setAnimStep] = useState(0);
+        const [revealed, setRevealed] = useState({ kinetic: false, heat: false, sound: false });
+        const [isShaking, setIsShaking] = useState(false);
+
+        // 第三部分動畫 state
+        const [part3Tab, setPart3Tab] = useState('conduction');
+        const [conductionSubTab, setConductionSubTab] = useState('glass');
+        const [playHeat, setPlayHeat] = useState(false);
+        const [heatStep, setHeatStep] = useState(0);
+
+        // 第二部分：空間碎片自動飛行計時器
+        useEffect(() => {
+            let timer;
+            if (gameState === 'part2' && animStep === 1) {
+                timer = setTimeout(() => {
+                    setAnimStep(2);
+                }, 2000);
+            }
+            return () => clearTimeout(timer);
+        }, [gameState, animStep]);
+
+        // 答題倒數計時邏輯
+        useEffect(() => {
+            if (gameState !== 'playing' || feedback !== null) return;
+            const timer = setInterval(() => {
+                setTimeLeft((prev) => {
+                    if (prev <= 1) {
+                        handleTimeout();
+                        return 0;
+                    }
+                    return prev - 1;
+                });
+            }, 1000);
+            return () => clearInterval(timer);
+        }, [gameState, feedback, currentIdx]);
+
+        // 第三部分：熱傳導分段動畫邏輯
+        useEffect(() => {
+            if (!playHeat) {
+                setHeatStep(0);
+                return;
+            }
+            let timer;
+            if (heatStep === 1) {
+                timer = setTimeout(() => {
+                    setHeatStep(2);
+                }, 1500);
+            } else if (heatStep === 2) {
+                const duration = conductionSubTab === 'glass' ? 4500 : 6500;
+                timer = setTimeout(() => {
+                    setHeatStep(3);
+                }, duration);
+            }
+            return () => clearTimeout(timer);
+        }, [playHeat, heatStep, conductionSubTab]);
+
+        // 抽籤動畫邏輯（排除已抽中學號）
+        useEffect(() => {
+            let interval, timeout;
+            if (gameState === 'picking_student' && isPicking) {
+                // 滾動動畫：隨機顯示任何學號
+                interval = setInterval(() => {
+                    setDisplayNumber(Math.floor(Math.random() * TOTAL_STUDENTS) + 1);
+                }, 50);
+
+                timeout = setTimeout(() => {
+                    clearInterval(interval);
+
+                    // 從未被選過的池中抽出學號
+                    const availablePool = [];
+                    for (let i = 1; i <= TOTAL_STUDENTS; i++) {
+                        if (!drawnStudents.includes(i)) {
+                            availablePool.push(i);
+                        }
+                    }
+
+                    // 防錯：如果大家都回答過了，就重設整池
+                    const pool = availablePool.length > 0 ? availablePool : Array.from({ length: TOTAL_STUDENTS }, (_, i) => i + 1);
+                    const finalStudent = pool[Math.floor(Math.random() * pool.length)];
+
+                    setDisplayNumber(finalStudent);
+                    setPickedStudent(finalStudent);
+                    setDrawnStudents(prev => [...prev, finalStudent]); // 塞入已抽取名單
+                    setIsPicking(false);
+                }, 2000);
+            }
+            return () => {
+                clearInterval(interval);
+                clearTimeout(timeout);
+            };
+        }, [gameState, isPicking, drawnStudents]);
+
+        const startPickingStudent = () => {
+            setGameState('picking_student');
+            setIsPicking(true);
+            setPickedStudent(null);
+        };
+
+        const handleTimeout = () => {
+            setFeedback('timeout');
+            setTimeout(() => nextQuestion(), 1500);
+        };
+
+        const handleAnswer = (side) => {
+            if (feedback !== null) return;
+            setSelectedSide(side);
+            const isCorrect = side === QUESTIONS[currentIdx].answer;
+
+            if (isCorrect) {
+                setScore(s => s + 1);
+                setFeedback('correct');
+            } else {
+                setFeedback('wrong');
+            }
+            setTimeout(() => nextQuestion(), 1000);
+        };
+
+        const nextQuestion = () => {
+            setFeedback(null);
+            setSelectedSide(null);
+            if (currentIdx < QUESTIONS.length - 1) {
+                setCurrentIdx(i => i + 1);
+                setTimeLeft(TIME_PER_QUESTION);
+                startPickingStudent();
+            } else {
+                setGameState('result');
+            }
+        };
+
+        const restartGame = () => {
+            setCurrentIdx(0);
+            setScore(0);
+            setTimeLeft(TIME_PER_QUESTION);
+            setFeedback(null);
+            setSelectedSide(null);
+            setDrawnStudents([]); // 重新開始時，清空學號紀錄
+            startPickingStudent();
+        };
+
+        // 字體設定與 Safari 安全樣式
+        const fontStyle = { fontFamily: "'Nunito', 'Noto Sans TC', 'Varela Round', sans-serif" };
+        const verticalTextStyle = { WebkitWritingMode: 'vertical-rl', writingMode: 'vertical-rl' };
+
+        // --- 畫面 0：主選單 ---
+        if (gameState === 'menu') {
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-indigo-900 to-slate-800 flex flex-col items-center justify-center text-white p-6 select-none" style={fontStyle}>
+                    <div className="bg-white/10 p-10 rounded-3xl backdrop-blur-md shadow-2xl text-center max-w-5xl w-full border border-white/20">
+                        <h1 className="text-4xl md:text-6xl font-black mb-12 tracking-wider drop-shadow-lg text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-cyan-300">
+                            中一科學：能量與熱傳遞
+                        </h1>
+
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 justify-center">
+                            <button
+                                onClick={() => setGameState('start')}
+                                className="group relative p-8 bg-gradient-to-br from-indigo-500 to-purple-600 rounded-3xl shadow-[0_8px_0_rgb(67,56,202)] hover:shadow-[0_4px_0_rgb(67,56,202)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex flex-col items-center justify-center border border-white/20"
+                            >
+                                <Zap className="w-16 h-16 md:w-20 md:h-20 mb-4 text-yellow-300 group-hover:scale-110 transition-transform" />
+                                <span className="text-3xl md:text-4xl font-black mb-2">第一部分</span>
+                                <span className="text-xl md:text-2xl mt-2 text-indigo-100 font-bold">快問快答遊戲</span>
+                            </button>
+
+                            <button
+                                onClick={() => {
+                                    setGameState('part2');
+                                    setAnimStep(0);
+                                    setRevealed({ kinetic: false, heat: false, sound: false });
+                                    setIsShaking(false);
+                                }}
+                                className="group relative p-8 bg-gradient-to-br from-cyan-600 to-blue-700 rounded-3xl shadow-[0_8px_0_rgb(3,105,161)] hover:shadow-[0_4px_0_rgb(3,105,161)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex flex-col items-center justify-center border border-white/20"
+                            >
+                                <Rocket className="w-16 h-16 md:w-20 md:h-20 mb-4 text-cyan-200 group-hover:scale-110 transition-transform" />
+                                <span className="text-3xl md:text-4xl font-black mb-2">第二部分</span>
+                                <span className="text-xl md:text-2xl mt-2 text-blue-100 font-bold">碎片撞擊轉換</span>
+                            </button>
+
+                            <button
+                                onClick={() => {
+                                    setGameState('part3');
+                                    setPart3Tab('conduction');
+                                    setConductionSubTab('glass');
+                                    setPlayHeat(false);
+                                    setHeatStep(0);
+                                }}
+                                className="group relative p-8 bg-gradient-to-br from-orange-500 to-red-600 rounded-3xl shadow-[0_8px_0_rgb(185,28,28)] hover:shadow-[0_4px_0_rgb(185,28,28)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex flex-col items-center justify-center border border-white/20"
+                            >
+                                <Flame className="w-16 h-16 md:w-20 md:h-20 mb-4 text-orange-200 group-hover:scale-110 transition-transform" />
+                                <span className="text-3xl md:text-4xl font-black mb-2">第三部分</span>
+                                <span className="text-xl md:text-2xl mt-2 text-red-100 font-bold">空間站熱傳遞</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- 畫面 1：開始畫面 ---
+        if (gameState === 'start') {
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-indigo-500 to-purple-600 flex flex-col items-center justify-center text-white p-6 select-none" style={fontStyle}>
+                    <button onClick={() => setGameState('menu')} className="absolute top-6 left-6 flex items-center text-white/80 hover:text-white transition-colors text-xl font-bold bg-black/20 px-4 py-2 rounded-full">
+                        <Home className="w-6 h-6 mr-2" /> 主選單
+                    </button>
+                    <div className="bg-white/20 p-8 rounded-3xl backdrop-blur-md shadow-2xl text-center max-w-2xl w-full border border-white/30">
+                        <Zap className="w-24 h-24 mx-auto mb-6 text-yellow-300 animate-pulse" />
+                        <h1 className="text-5xl md:text-6xl font-black mb-4 tracking-wider drop-shadow-lg">二選一快問快答</h1>
+                        <h2 className="text-2xl md:text-3xl font-bold mb-8 text-indigo-100">主題：能量與熱傳遞</h2>
+                        <p className="text-lg mb-10 text-indigo-50">每題將會隨機抽出一名幸運同學，並有 {TIME_PER_QUESTION} 秒時間作答！</p>
+                        <button
+                            onClick={startPickingStudent}
+                            className="group relative px-10 py-5 bg-yellow-400 text-purple-900 text-3xl font-black rounded-full shadow-[0_8px_0_rgb(161,98,7)] hover:shadow-[0_4px_0_rgb(161,98,7)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex items-center justify-center mx-auto"
+                        >
+                            <Play className="w-10 h-10 mr-3 fill-current" />
+                            開始抽人
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- 畫面 2：抽籤畫面 ---
+        if (gameState === 'picking_student') {
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-cyan-500 to-blue-600 flex flex-col items-center justify-center text-white p-6 select-none" style={fontStyle}>
+                    <div className="bg-white/20 p-12 rounded-3xl backdrop-blur-md shadow-2xl text-center max-w-2xl w-full border border-white/30">
+                        <h2 className="text-4xl font-black mb-8 drop-shadow-md">即將回答第 {currentIdx + 1} 題的同學是...</h2>
+                        <div className="bg-white text-blue-900 w-48 h-48 mx-auto rounded-full flex items-center justify-center shadow-inner mb-10 border-8 border-blue-200">
+                            <span className="text-8xl font-black">{displayNumber}</span>
+                        </div>
+                        {!isPicking && pickedStudent && (
+                            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+                                <p className="text-3xl font-bold mb-8 text-yellow-300 drop-shadow-md">請 {pickedStudent} 號同學準備！</p>
+                                <button
+                                    onClick={() => setGameState('playing')}
+                                    className="px-10 py-5 bg-yellow-400 text-blue-900 text-3xl font-black rounded-full shadow-[0_8px_0_rgb(161,98,7)] hover:shadow-[0_4px_0_rgb(161,98,7)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex items-center justify-center mx-auto"
+                                >
+                                    開始答題 <Play className="w-8 h-8 ml-3 fill-current" />
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        }
+
+        // --- 畫面 3：結算畫面 ---
+        if (gameState === 'result') {
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-green-400 to-emerald-600 flex flex-col items-center justify-center text-white p-6 select-none" style={fontStyle}>
+                    <div className="bg-white/20 p-10 rounded-3xl backdrop-blur-md shadow-2xl text-center max-w-2xl w-full border border-white/30 transform transition-all scale-100 animate-in zoom-in duration-500">
+                        <h1 className="text-5xl font-black mb-6 drop-shadow-lg">全班挑戰完成！</h1>
+                        <div className="text-8xl font-black mb-6 text-yellow-300 drop-shadow-xl">
+                            {score} <span className="text-4xl text-white/80">/ {QUESTIONS.length}</span>
+                        </div>
+                        <p className="text-2xl font-bold mb-10">
+                            {score === QUESTIONS.length ? "班級表現完美！都是科學大師！ 🏆" :
+                                score > QUESTIONS.length / 2 ? "全班表現不錯喔！繼續保持！ 👍" :
+                                    "大家再接再厲！科學需要團隊合作！ 💪"}
+                        </p>
+                        <div className="flex flex-col md:flex-row justify-center gap-4">
+                            <button
+                                onClick={restartGame}
+                                className="px-8 py-4 bg-white text-emerald-700 text-2xl font-black rounded-full shadow-[0_8px_0_rgb(209,213,219)] hover:shadow-[0_4px_0_rgb(209,213,219)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex items-center justify-center"
+                            >
+                                <RotateCcw className="w-8 h-8 mr-3 stroke-[3]" />
+                                再玩一次
+                            </button>
+                            <button
+                                onClick={() => setGameState('menu')}
+                                className="px-8 py-4 bg-yellow-400 text-yellow-900 text-2xl font-black rounded-full shadow-[0_8px_0_rgb(161,98,7)] hover:shadow-[0_4px_0_rgb(161,98,7)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex items-center justify-center"
+                            >
+                                <Home className="w-8 h-8 mr-3 stroke-[3]" />
+                                回主選單
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- 畫面 5：第二部分動畫 (空間碎片) ---
+        if (gameState === 'part2') {
+            const handleReveal = (type) => {
+                setRevealed(prev => ({ ...prev, [type]: true }));
+                if (type === 'kinetic') {
+                    setIsShaking(true);
+                    setTimeout(() => setIsShaking(false), 600);
+                }
+            };
+
+            const resetPart2 = () => {
+                setAnimStep(0);
+                setRevealed({ kinetic: false, heat: false, sound: false });
+                setIsShaking(false);
+            };
+
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-slate-800 to-slate-950 flex flex-col items-center justify-center text-white p-6 select-none" style={fontStyle}>
+                    <style>{`
+          @keyframes custom-shake {
+            0%, 100% { transform: translateX(0); }
+            20% { transform: translateX(-8px) rotate(-1deg); }
+            40% { transform: translateX(8px) rotate(1deg); }
+            60% { transform: translateX(-8px) rotate(-1deg); }
+            80% { transform: translateX(8px) rotate(1deg); }
+          }
+          .animate-custom-shake {
+            animation: custom-shake 0.2s ease-in-out infinite;
+          }
+        `}</style>
+
+                    <button onClick={() => setGameState('menu')} className="absolute top-6 left-6 flex items-center text-white/80 hover:text-white transition-colors text-xl font-bold bg-white/10 px-4 py-2 rounded-full border border-white/20">
+                        <Home className="w-6 h-6 mr-2" /> 主選單
+                    </button>
+
+                    <div className="bg-white/5 p-8 md:p-12 rounded-3xl backdrop-blur-md shadow-2xl text-center max-w-5xl w-full border border-white/10 flex flex-col h-full max-h-[85vh]">
+                        <h1 className="text-3xl md:text-5xl font-black mb-8 text-cyan-300 drop-shadow-lg flex items-center justify-center shrink-0">
+                            <Rocket className="mr-4 w-10 h-10 md:w-14 md:h-14 text-cyan-400" /> 空間碎片撞擊舷窗的能量轉換
+                        </h1>
+
+                        <div className="text-xl md:text-3xl mb-8 leading-relaxed shrink-0 bg-black/30 p-6 rounded-2xl border border-white/10">
+                            當空間碎片撞擊太空船舷窗時，碎片的
+                            <span className="mx-2 px-2 rounded bg-slate-500/50 text-white font-bold">動能</span>
+                            會轉換為舷窗的
+                            <span className={`mx-2 px-3 py-1 rounded transition-all duration-500 ${revealed.kinetic ? "bg-blue-500/30 text-blue-300 font-bold" : "bg-slate-800 text-transparent border-2 border-dashed border-slate-600 select-none"}`}>{revealed.kinetic ? "動能" : "？"}</span>、
+                            <span className={`mx-2 px-3 py-1 rounded transition-all duration-500 ${revealed.heat ? "bg-red-500/30 text-red-300 font-bold" : "bg-slate-800 text-transparent border-2 border-dashed border-slate-600 select-none"}`}>{revealed.heat ? "熱能" : "？"}</span>和
+                            <span className={`mx-2 px-3 py-1 rounded transition-all duration-500 ${revealed.sound ? "bg-amber-500/30 text-amber-300 font-bold" : "bg-slate-800 text-transparent border-2 border-dashed border-slate-600 select-none"}`}>{revealed.sound ? "聲能" : "？"}</span>。
+
+                            {animStep >= 2 && (
+                                <div className="mt-4 text-lg md:text-xl text-yellow-300 animate-pulse font-bold">
+                                    👉 請點擊圖中的「舷窗」、「撞擊火光」與「聲波符號」來揭曉答案！
+                                </div>
+                            )}
+                        </div>
+
+                        <div
+                            className="relative flex-1 w-full rounded-2xl overflow-hidden border-4 border-slate-700 flex items-center justify-center mb-8 shadow-inner min-h-[300px]"
+                            style={{ background: 'linear-gradient(to right, #0f172a 75%, #f1f5f9 75%)' }}
+                        >
+                            <div className="absolute left-4 top-4 md:left-6 md:top-6 text-red-400 font-black text-lg md:text-2xl flex items-center z-10"><Zap className="w-5 h-5 md:w-6 md:h-6 mr-2" /> 外太空 (真空)</div>
+                            <div className="absolute right-4 top-4 md:right-6 md:top-6 text-slate-800 font-black text-lg md:text-2xl flex items-center z-10">太空艙內 (有空氣)</div>
+
+                            <div className="relative flex items-center justify-center h-full w-full max-w-4xl z-10">
+                                <div
+                                    onClick={() => { if (animStep >= 2) handleReveal('kinetic'); }}
+                                    className={`absolute right-[25%] w-[15%] h-full bg-cyan-500/20 border-x-4 border-y-0 flex flex-col items-center justify-center z-30 backdrop-blur-sm shadow-[0_0_30px_rgba(34,211,238,0.1)] 
+                        ${isShaking ? 'animate-custom-shake border-cyan-300 bg-cyan-400/40' : 'transition-colors duration-300 border-cyan-400'} 
+                        ${animStep >= 2 && !revealed.kinetic ? 'cursor-pointer hover:bg-cyan-400/30' : (animStep >= 2 ? 'cursor-default' : '')}`}
+                                >
+                                    <span style={verticalTextStyle} className="text-cyan-100 font-black text-2xl md:text-3xl tracking-[0.3em] select-none pointer-events-none">太空船舷窗</span>
+                                </div>
+
+                                <div
+                                    className="absolute flex items-center justify-center z-50 pointer-events-none"
+                                    style={{
+                                        left: animStep === 0 ? '10%' : '54%',
+                                        transitionProperty: 'left',
+                                        transitionDuration: animStep === 0 ? '0s' : '2000ms',
+                                        transitionTimingFunction: 'linear'
+                                    }}
+                                >
+                                    <div className="relative">
+                                        <CircleDot className="w-16 h-16 text-slate-400 drop-shadow-2xl" />
+                                        {animStep === 0 && (
+                                            <div className="absolute -right-16 top-1/2 -translate-y-1/2 bg-slate-700 text-white px-3 py-1 rounded-full text-lg font-bold whitespace-nowrap">
+                                                具有大量動能
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+
+                                {animStep >= 2 && (
+                                    <>
+                                        <div className="absolute left-[58%] top-1/2 -translate-y-1/2 z-40">
+                                            <div
+                                                onClick={() => handleReveal('heat')}
+                                                className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-32 h-32 rounded-full flex items-center justify-center ${!revealed.heat ? 'cursor-pointer hover:scale-110 transition-transform' : ''}`}
+                                            >
+                                                <div className="absolute w-full h-full bg-orange-500/40 rounded-full blur-2xl animate-pulse pointer-events-none" />
+                                                <div className="absolute w-16 h-16 bg-yellow-400/60 rounded-full blur-xl animate-ping pointer-events-none" />
+                                            </div>
+
+                                            {revealed.kinetic && (
+                                                <div className="absolute -top-36 -left-10 flex flex-col items-center animate-in zoom-in duration-300 pointer-events-none">
+                                                    <div className="bg-blue-600 border-2 border-blue-400 p-3 rounded-full mb-2 shadow-[0_0_20px_rgba(37,99,235,0.6)]">
+                                                        <Activity className="w-8 h-8 text-white" />
+                                                    </div>
+                                                    <span className="bg-blue-900/80 text-blue-200 px-3 py-1 rounded font-bold whitespace-nowrap border border-blue-500">轉為舷窗的動能<br />(產生震動)</span>
+                                                </div>
+                                            )}
+
+                                            {revealed.heat && (
+                                                <div className="absolute top-16 -left-32 flex flex-col items-center animate-in zoom-in duration-300 pointer-events-none">
+                                                    <span className="bg-red-900/90 text-red-100 px-4 py-2 rounded-lg font-bold whitespace-nowrap border-2 border-red-500 shadow-lg">轉為熱能<br />(碎片與舷窗摩擦)</span>
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div className="absolute left-[78%] top-1/2 -translate-y-1/2 z-40">
+                                            <div
+                                                onClick={() => handleReveal('sound')}
+                                                className={`relative flex items-center justify-center w-24 h-24 ${!revealed.sound ? 'cursor-pointer hover:scale-110 hover:translate-x-2 transition-transform' : ''}`}
+                                            >
+                                                <Wifi className="w-16 h-16 text-amber-500 rotate-90 animate-pulse pointer-events-none" />
+                                            </div>
+
+                                            {revealed.sound && (
+                                                <div className="absolute top-24 left-1/2 -translate-x-1/2 flex flex-col items-center animate-in zoom-in duration-300 pointer-events-none z-50">
+                                                    <span className="bg-amber-900/90 text-amber-100 px-4 py-2 rounded-lg font-bold whitespace-nowrap border-2 border-amber-500 shadow-lg text-center">轉為聲能<br />(傳播至艙內空氣)</span>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="flex justify-center shrink-0 min-h-[80px]">
+                            {animStep === 0 && (
+                                <button
+                                    onClick={() => setAnimStep(1)}
+                                    className="px-10 py-5 bg-yellow-500 hover:bg-yellow-400 text-slate-900 text-2xl md:text-3xl font-black rounded-full shadow-[0_8px_0_rgb(202,138,4)] hover:shadow-[0_4px_0_rgb(202,138,4)] hover:translate-y-1 transition-all active:shadow-none active:translate-y-2 flex items-center"
+                                >
+                                    <Play className="mr-3 w-8 h-8" /> 發射碎片
+                                </button>
+                            )}
+                            {animStep === 1 && (
+                                <div className="text-2xl font-bold text-cyan-300 animate-pulse flex items-center px-10 py-5">
+                                    碎片飛行中...
+                                </div>
+                            )}
+                            {animStep >= 2 && (
+                                <div className="flex justify-center items-center">
+                                    <button
+                                        onClick={resetPart2}
+                                        className="px-8 py-4 bg-emerald-600 hover:bg-emerald-500 text-white text-xl font-bold rounded-full shadow-[0_6px_0_rgb(4,120,87)] active:translate-y-2 active:shadow-none flex items-center"
+                                    >
+                                        <RotateCcw className="mr-2 w-6 h-6" /> 重新測試
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // --- 畫面 6：第三部分 (空間站熱傳遞) ---
+        if (gameState === 'part3') {
+            return (
+                <div className="h-screen w-full bg-gradient-to-br from-slate-900 to-slate-800 flex flex-col items-center p-4 md:p-6 select-none" style={fontStyle}>
+                    <button onClick={() => setGameState('menu')} className="absolute top-6 left-6 flex items-center text-white/80 hover:text-white transition-colors text-xl font-bold bg-white/10 px-4 py-2 rounded-full border border-white/20 z-50">
+                        <Home className="w-6 h-6 mr-2" /> 主選單
+                    </button>
+
+                    <div className="w-full max-w-6xl flex flex-col h-full bg-white/5 rounded-3xl border border-white/10 shadow-2xl overflow-hidden backdrop-blur-md">
+
+                        <div className="bg-black/20 p-6 flex flex-col md:flex-row justify-between items-center shrink-0 border-b border-white/10">
+                            <h1 className="text-3xl md:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-orange-400 to-red-500 flex items-center mb-4 md:mb-0">
+                                <Flame className="w-10 h-10 mr-3 text-orange-500" /> 空間站的熱傳遞控制
+                            </h1>
+                            <div className="flex bg-black/40 rounded-full p-1 border border-white/10">
+                                <button
+                                    className={`px-6 py-2 rounded-full text-lg font-bold transition-colors ${part3Tab === 'conduction' ? 'bg-orange-500 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+                                    onClick={() => { setPart3Tab('conduction'); setPlayHeat(false); setHeatStep(0); }}
+                                >
+                                    傳導
+                                </button>
+                                <button
+                                    className={`px-6 py-2 rounded-full text-lg font-bold transition-colors ${part3Tab === 'convection' ? 'bg-blue-500 text-white shadow-lg' : 'text-slate-400 hover:text-white'}`}
+                                    onClick={() => { setPart3Tab('convection'); setPlayHeat(false); }}
+                                >
+                                    對流
+                                </button>
+                                <button
+                                    className={`px-6 py-2 rounded-full text-lg font-bold transition-colors ${part3Tab === 'radiation' ? 'bg-yellow-400 text-yellow-900 shadow-lg' : 'text-slate-400 hover:text-white'}`}
+                                    onClick={() => { setPart3Tab('radiation'); setPlayHeat(false); }}
+                                >
+                                    輻射
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* 傳導 (Conduction) 內容區 */}
+                        {part3Tab === 'conduction' && (
+                            <div className="flex-1 flex flex-col p-6 overflow-hidden">
+                                <div className="flex justify-center space-x-2 md:space-x-4 mb-4 md:mb-6 shrink-0">
+                                    <button
+                                        onClick={() => { setConductionSubTab('glass'); setPlayHeat(false); setHeatStep(0); }}
+                                        className={`px-4 py-2 md:px-8 md:py-3 rounded-2xl text-lg md:text-xl font-black transition-all ${conductionSubTab === 'glass' ? 'bg-cyan-600 text-white border-2 border-cyan-400 shadow-[0_0_15px_rgba(8,148,168,0.5)]' : 'bg-slate-800 text-slate-400 border-2 border-slate-700 hover:bg-slate-700'}`}
+                                    >
+                                        1. 舷窗玻璃設計
+                                    </button>
+                                    <button
+                                        onClick={() => { setConductionSubTab('insulation'); setPlayHeat(false); setHeatStep(0); }}
+                                        className={`px-4 py-2 md:px-8 md:py-3 rounded-2xl text-lg md:text-xl font-black transition-all ${conductionSubTab === 'insulation' ? 'bg-amber-600 text-white border-2 border-amber-400 shadow-[0_0_15px_rgba(217,119,6,0.5)]' : 'bg-slate-800 text-slate-400 border-2 border-slate-700 hover:bg-slate-700'}`}
+                                    >
+                                        2. 多層隔熱材料
+                                    </button>
+                                </div>
+
+                                <div className="flex-1 flex flex-col md:flex-row gap-4 md:gap-6 h-full min-h-0">
+                                    <div className="w-full md:w-2/5 lg:w-1/3 bg-black/30 rounded-2xl p-4 md:p-6 border border-white/10 flex flex-col h-full min-h-0">
+                                        <div className="flex-1 overflow-y-auto pr-2">
+                                            {conductionSubTab === 'glass' ? (
+                                                <>
+                                                    <h2 className="text-2xl md:text-3xl font-black text-cyan-300 mb-4">4層玻璃 + 3層真空</h2>
+                                                    <p className="text-lg md:text-xl text-slate-200 leading-relaxed mb-4">
+                                                        空間站的舷窗由 <span className="text-cyan-400 font-bold">4層特殊玻璃</span> 組成，它們之間夾著 <span className="text-slate-400 font-bold">3個真空層</span>。
+                                                    </p>
+                                                    <p className="text-lg md:text-xl text-slate-200 leading-relaxed">
+                                                        熱能在固體的玻璃中傳導得很慢。而當熱能穿過玻璃遇到真空層時，因為沒有粒子可以碰撞，<span className="text-red-400 font-bold text-xl md:text-2xl bg-red-900/30 px-2 rounded mt-1 inline-block">熱傳導完全無法進行！</span> 這有效地阻絕了艙外極端溫度的影響。
+                                                    </p>
+                                                </>
+                                            ) : (
+                                                <>
+                                                    <h2 className="text-2xl md:text-3xl font-black text-amber-300 mb-4">多層隔熱材料 (MLI)</h2>
+                                                    <p className="text-lg md:text-xl text-slate-200 leading-relaxed mb-4">
+                                                        覆蓋在空間站外殼的材料，是由 <span className="text-amber-400 font-bold">塑膠薄膜</span>、厚一點的 <span className="text-orange-300 font-bold">疏鬆纖維層</span>，以及 <span className="text-slate-400 font-bold">真空層</span> 交替疊合而成。
+                                                    </p>
+                                                    <p className="text-lg md:text-xl text-slate-200 leading-relaxed">
+                                                        熱能穿過塑膠薄膜後，在疏鬆纖維中傳導得非常緩慢（因接觸面積小），最後遇到真空層時，熱傳導便會完全停止。
+                                                    </p>
+                                                </>
+                                            )}
+                                        </div>
+
+                                        <div className="mt-4 pt-4 border-t border-white/10 flex gap-4 shrink-0">
+                                            {!playHeat ? (
+                                                <button
+                                                    onClick={() => { setPlayHeat(true); setHeatStep(1); }}
+                                                    className="flex-1 py-3 md:py-4 bg-red-600 hover:bg-red-500 text-white text-xl md:text-2xl font-black rounded-xl shadow-[0_6px_0_rgb(153,27,27)] active:translate-y-2 active:shadow-none flex items-center justify-center"
+                                                >
+                                                    <Play className="mr-2 w-5 h-5 md:w-6 md:h-6 fill-current" /> 測試熱傳導
+                                                </button>
+                                            ) : (
+                                                <button
+                                                    onClick={() => { setPlayHeat(false); setHeatStep(0); }}
+                                                    className="flex-1 py-3 md:py-4 bg-slate-600 hover:bg-slate-500 text-white text-xl md:text-2xl font-black rounded-xl shadow-[0_6px_0_rgb(71,85,105)] active:translate-y-2 active:shadow-none flex items-center justify-center"
+                                                >
+                                                    <RotateCcw className="mr-2 w-5 h-5 md:w-6 md:h-6" /> 重設
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    <div className="w-full md:w-3/5 lg:w-2/3 bg-slate-900 rounded-2xl border-4 border-slate-700 relative overflow-hidden flex items-center justify-center min-h-[300px]">
+                                        <div className="absolute left-4 top-4 text-red-500 font-black text-lg md:text-xl z-40 flex items-center bg-black/60 px-3 py-1 rounded-lg border border-red-500/50 backdrop-blur-sm">
+                                            <Flame className="w-5 h-5 md:w-6 md:h-6 mr-2 animate-pulse text-orange-400" /> 太陽高溫照射
+                                        </div>
+                                        <div className="absolute right-4 top-4 text-green-400 font-black text-lg md:text-xl z-40 flex items-center bg-black/60 px-3 py-1 rounded-lg border border-green-500/50 backdrop-blur-sm">
+                                            <UserPlus className="w-5 h-5 md:w-6 md:h-6 mr-2" /> 艙內
+                                        </div>
+
+                                        {conductionSubTab === 'glass' && (
+                                            <div className="relative w-[95%] h-[70%] flex flex-row items-center z-20">
+                                                <div className="w-[35%] h-full shrink-0 flex flex-col items-center justify-center bg-gradient-to-r from-red-600 via-red-900 to-black border-r-4 border-black z-20 relative overflow-hidden rounded-l-lg">
+                                                    <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-white to-transparent"></div>
+                                                    <Flame className="w-8 h-8 md:w-10 md:h-10 text-yellow-400 mb-4 animate-pulse relative z-10" />
+                                                    <span style={verticalTextStyle} className="text-red-50 font-black text-xl md:text-2xl tracking-[0.3em] drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] relative z-10">太空站金屬外壁</span>
+                                                </div>
+
+                                                <div className="flex-1 h-full flex flex-row items-center justify-between">
+                                                    {[0, 1, 2, 3].map((i) => (
+                                                        <React.Fragment key={i}>
+                                                            <div className="w-[18%] h-full bg-cyan-400/30 border-2 border-cyan-300 rounded-sm flex flex-col items-center justify-center backdrop-blur-sm shadow-[0_0_15px_rgba(34,211,238,0.2)]">
+                                                                <span style={verticalTextStyle} className="text-cyan-100 font-bold tracking-[0.2em]">玻璃</span>
+                                                            </div>
+                                                            {i < 3 && (
+                                                                <div className="flex-1 h-full flex items-center justify-center">
+                                                                    <span style={verticalTextStyle} className="text-slate-500 font-bold tracking-[0.2em] text-sm">真空層</span>
+                                                                </div>
+                                                            )}
+                                                        </React.Fragment>
+                                                    ))}
+                                                </div>
+
+                                                <div
+                                                    className="absolute top-1/2 -translate-y-1/2 flex items-center h-8 z-30"
+                                                    style={{
+                                                        left: '0%',
+                                                        width: heatStep === 0 ? '0%' : (heatStep === 1 ? '35%' : '48%'),
+                                                        opacity: heatStep === 0 ? 0 : 1,
+                                                        transition: heatStep === 0 ? 'none' : (heatStep === 1 ? 'width 1.5s linear, opacity 0.2s' : 'width 4.5s linear'),
+                                                    }}
+                                                >
+                                                    <div className="h-4 bg-gradient-to-r from-red-600 to-red-400 flex-1 shadow-[0_0_10px_rgba(220,38,38,0.8)] rounded-l-full"></div>
+                                                    <div className="w-0 h-0 border-y-8 border-y-transparent border-l-[16px] border-l-red-400"></div>
+                                                </div>
+
+                                                <div
+                                                    className="absolute top-1/2 -translate-y-1/2 left-[48%] z-40"
+                                                    style={{
+                                                        opacity: heatStep === 3 ? 1 : 0,
+                                                        transition: 'opacity 0.3s ease-in'
+                                                    }}
+                                                >
+                                                    <div className="bg-red-600 text-white font-black px-4 py-2 rounded-xl flex items-center shadow-lg border-2 border-white animate-bounce whitespace-nowrap">
+                                                        <X className="w-6 h-6 mr-1" strokeWidth={4} /> 真空層無法傳導！
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {conductionSubTab === 'insulation' && (
+                                            <div className="relative w-[95%] h-[70%] flex flex-row items-center z-20">
+                                                <div className="w-[35%] h-full shrink-0 flex flex-col items-center justify-center bg-gradient-to-r from-red-600 via-red-900 to-black border-r-4 border-black z-20 relative overflow-hidden rounded-l-lg">
+                                                    <div className="absolute inset-0 opacity-20 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-white to-transparent"></div>
+                                                    <Flame className="w-8 h-8 md:w-10 md:h-10 text-yellow-400 mb-4 animate-pulse relative z-10" />
+                                                    <span style={verticalTextStyle} className="text-red-50 font-black text-xl md:text-2xl tracking-[0.3em] drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)] relative z-10">太空站金屬外壁</span>
+                                                </div>
+
+                                                <div className="flex-1 h-full flex flex-row items-center justify-between bg-black/40 border-2 border-slate-600 rounded-lg p-2 overflow-hidden relative">
+                                                    {[0, 1, 2].map((i) => (
+                                                        <React.Fragment key={i}>
+                                                            <div className="w-[4%] h-full bg-amber-400/70 shadow-[0_0_5px_rgba(251,191,36,0.5)]"></div>
+                                                            <div className="w-[14%] h-full border-x-4 border-dotted border-orange-300/50 bg-orange-900/30 flex items-center justify-center">
+                                                                <span style={verticalTextStyle} className="text-orange-200/50 font-bold text-xs">纖維</span>
+                                                            </div>
+                                                            {i < 2 && (
+                                                                <div className="flex-1 h-full flex items-center justify-center">
+                                                                    <span style={verticalTextStyle} className="text-slate-500 font-bold tracking-[0.2em] text-sm">真空層</span>
+                                                                </div>
+                                                            )}
+                                                        </React.Fragment>
+                                                    ))}
+
+                                                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2 w-full flex justify-center text-xs font-bold text-slate-300 bg-slate-900/80 px-2 py-1 rounded">
+                                                        <span className="text-amber-400 mx-2">■ 薄膜</span>
+                                                        <span className="text-orange-300 mx-2">⋮ 疏鬆纖維</span>
+                                                        <span className="text-slate-500 mx-2">□ 真空層</span>
+                                                    </div>
+                                                </div>
+
+                                                <div
+                                                    className="absolute top-1/3 -translate-y-1/2 flex items-center h-8 z-30"
+                                                    style={{
+                                                        left: '0%',
+                                                        width: heatStep === 0 ? '0%' : (heatStep === 1 ? '35%' : '48%'),
+                                                        opacity: heatStep === 0 ? 0 : 1,
+                                                        transition: heatStep === 0 ? 'none' : (heatStep === 1 ? 'width 1.5s linear, opacity 0.2s' : 'width 6.5s linear'),
+                                                    }}
+                                                >
+                                                    <div
+                                                        className="bg-gradient-to-r from-red-600 to-orange-400 flex-1 shadow-[0_0_10px_rgba(220,38,38,0.8)] rounded-l-full"
+                                                        style={{
+                                                            height: heatStep >= 2 ? '4px' : '12px',
+                                                            transition: heatStep === 2 ? 'height 6.5s linear' : 'none'
+                                                        }}
+                                                    ></div>
+                                                    <div className="w-0 h-0 border-y-[6px] border-y-transparent border-l-[12px] border-l-orange-400"></div>
+                                                </div>
+
+                                                <div
+                                                    className="absolute top-1/2 -translate-y-1/2 left-[48%] z-40 flex flex-col gap-2"
+                                                    style={{
+                                                        opacity: heatStep === 3 ? 1 : 0,
+                                                        transition: 'opacity 0.3s ease-in'
+                                                    }}
+                                                >
+                                                    <div className="bg-orange-900/90 text-orange-200 font-bold px-3 py-2 rounded-lg border border-orange-500 shadow-lg text-sm whitespace-nowrap text-center">
+                                                        纖維中傳導緩慢
+                                                    </div>
+                                                    <div className="bg-red-900/90 text-red-200 font-bold px-3 py-2 rounded-lg border border-red-500 shadow-lg text-sm whitespace-nowrap text-center">
+                                                        真空層停止傳導
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 對流 (Convection) 內容區 */}
+                        {part3Tab === 'convection' && (
+                            <div className="flex-1 flex flex-col md:flex-row gap-4 md:gap-6 p-6 h-full min-h-0 overflow-hidden">
+                                <style>{`
+                  @keyframes dash-flow {
+                    from { stroke-dashoffset: 24; }
+                    to { stroke-dashoffset: 0; }
+                  }
+                  .animate-pipe {
+                    stroke-dasharray: 12 12;
+                    animation: dash-flow 0.8s linear infinite;
+                  }
+                  @keyframes heat-radiate {
+                    0% { opacity: 0; transform: scale(0.8) translate(-10px, 10px); }
+                    50% { opacity: 1; transform: scale(1.1) translate(-20px, 20px); }
+                    100% { opacity: 0; transform: scale(1.3) translate(-30px, 30px); }
+                  }
+                  .animate-heat-wave {
+                    animation: heat-radiate 2s ease-out infinite;
+                  }
+                `}</style>
+
+                                <div className="w-full md:w-2/5 lg:w-1/3 bg-black/30 rounded-2xl p-6 border border-white/10 flex flex-col h-full min-h-0 justify-center">
+                                    <h2 className="text-3xl md:text-4xl font-black text-blue-400 mb-6 flex items-center">
+                                        <Activity className="w-8 h-8 md:w-10 md:h-10 mr-3 animate-pulse" /> 流體回路系統
+                                    </h2>
+                                    <div className="flex-1 overflow-y-auto">
+                                        <p className="text-xl md:text-2xl text-slate-200 leading-relaxed font-bold">
+                                            流體回路都遍布在航天器的各個角落，通過<span className="text-blue-300">特殊液體</span>在管路內的往覆循環，將艙內設備以及航天員生活產生的熱量傳到散熱器，再<span className="text-orange-400">輻射出外太空</span>。
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="w-full md:w-3/5 lg:w-2/3 bg-slate-950 rounded-2xl border-4 border-slate-700 relative overflow-hidden flex items-center justify-center min-h-[300px] shadow-inner p-2">
+                                    <div className="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-blue-500 to-transparent pointer-events-none"></div>
+
+                                    <svg viewBox="0 0 800 450" className="w-full h-full relative z-10 max-h-[90%] select-none">
+                                        <defs>
+                                            <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+                                                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255, 255, 255, 0.05)" strokeWidth="1" />
+                                            </pattern>
+                                            <filter id="glow-red"><feGaussianBlur stdDeviation="6" result="blur" /><feComposite in="SourceGraphic" in2="blur" operator="over" /></filter>
+                                            <filter id="glow-blue"><feGaussianBlur stdDeviation="6" result="blur" /><feComposite in="SourceGraphic" in2="blur" operator="over" /></filter>
+                                        </defs>
+                                        <rect width="100%" height="100%" fill="url(#grid)" />
+
+                                        <rect x="200" y="100" width="400" height="250" rx="30" fill="none" stroke="#334155" strokeWidth="24" />
+                                        <rect x="200" y="100" width="400" height="250" rx="30" fill="none" stroke="#0f172a" strokeWidth="14" />
+
+                                        <g strokeWidth="8" strokeLinecap="round" className="animate-pipe">
+                                            <path d="M 570 100 A 30 30 0 0 1 600 130 L 600 320 A 30 30 0 0 1 570 350 L 230 350" fill="none" stroke="#ef4444" filter="url(#glow-red)" />
+                                            <path d="M 230 350 A 30 30 0 0 1 200 320 L 200 130 A 30 30 0 0 1 230 100 L 570 100" fill="none" stroke="#3b82f6" filter="url(#glow-blue)" />
+                                        </g>
+
+                                        <g fill="#3b82f6">
+                                            <polygon points="390,90 410,100 390,110" />
+                                        </g>
+                                        <g fill="#ef4444">
+                                            <polygon points="590,215 610,215 600,235" />
+                                            <polygon points="410,340 410,360 390,350" />
+                                        </g>
+
+                                        <g transform="translate(200, 350)">
+                                            <rect x="-60" y="-60" width="120" height="120" rx="20" fill="rgba(59, 130, 246, 0.15)" stroke="#3b82f6" strokeWidth="4" />
+                                            <circle cx="0" cy="0" r="40" fill="rgba(59, 130, 246, 0.3)" filter="url(#glow-blue)" />
+                                            <text x="0" y="85" fill="#93c5fd" fontSize="20" fontWeight="bold" textAnchor="middle">散熱的位置</text>
+
+                                            <path d="M -30 30 L -50 50 M -10 40 L -20 70 M -40 10 L -70 20" stroke="#f97316" strokeWidth="3" fill="none" strokeLinecap="round" className="animate-heat-wave" style={{ animationDelay: "0s" }} />
+                                            <path d="M -30 30 L -50 50 M -10 40 L -20 70 M -40 10 L -70 20" stroke="#f97316" strokeWidth="3" fill="none" strokeLinecap="round" className="animate-heat-wave" style={{ animationDelay: "1s" }} />
+                                        </g>
+
+                                        <g transform="translate(600, 100)">
+                                            <rect x="-60" y="-60" width="120" height="120" rx="20" fill="rgba(239, 68, 68, 0.15)" stroke="#ef4444" strokeWidth="4" />
+                                            <circle cx="0" cy="0" r="40" fill="rgba(239, 68, 68, 0.3)" filter="url(#glow-red)" />
+                                            <text x="0" y="-75" fill="#fca5a5" fontSize="20" fontWeight="bold" textAnchor="middle">發熱的儀器</text>
+                                            <g transform="translate(-16, -16)"><Flame size={32} color="#fca5a5" /></g>
+                                        </g>
+
+                                        <g transform="translate(200, 225)">
+                                            <circle cx="0" cy="0" r="40" fill="#1e293b" stroke="#38bdf8" strokeWidth="4" />
+                                            <circle cx="0" cy="0" r="30" fill="#0f172a" stroke="#475569" strokeWidth="2" />
+                                            <text x="-60" y="6" fill="#38bdf8" fontSize="18" fontWeight="bold" textAnchor="end">液體推動器</text>
+                                            <line x1="-50" y1="0" x2="-40" y2="0" stroke="#38bdf8" strokeWidth="2" strokeDasharray="4 2" />
+
+                                            <g>
+                                                <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="2s" repeatCount="indefinite" />
+                                                <path d="M 0 -25 L 12 0 L -12 0 Z" fill="#94a3b8" />
+                                                <path d="M 0 25 L -12 0 L 12 0 Z" fill="#94a3b8" />
+                                                <path d="M -25 0 L 0 12 L 0 -12 Z" fill="#94a3b8" />
+                                                <path d="M 25 0 L 0 -12 L 0 12 Z" fill="#94a3b8" />
+                                                <circle cx="0" cy="0" r="6" fill="#cbd5e1" />
+                                            </g>
+                                        </g>
+                                    </svg>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* 輻射 (Radiation) 內容區 */}
+                        {part3Tab === 'radiation' && (
+                            <div className="flex-1 flex flex-col md:flex-row gap-4 md:gap-6 p-6 h-full min-h-0 overflow-hidden">
+                                <style>{`
+                  @keyframes radiation-flow {
+                    from { stroke-dashoffset: 0; }
+                    to { stroke-dashoffset: -30; }
+                  }
+                  .animate-incident {
+                    stroke-dasharray: 15 15;
+                    animation: radiation-flow 0.6s linear infinite;
+                  }
+                  .animate-reflect {
+                    stroke-dasharray: 15 15;
+                    animation: radiation-flow 0.6s linear infinite;
+                  }
+                  .animate-absorb {
+                    stroke-dasharray: 5 5;
+                    animation: radiation-flow 1.5s linear infinite;
+                  }
+                  @keyframes sun-pulse-fixed {
+                    0%, 100% { transform: translate(250px, 225px) scale(1); opacity: 0.8; }
+                    50% { transform: translate(250px, 225px) scale(1.05); opacity: 1; }
+                  }
+                  .animate-sun-fixed {
+                    animation: sun-pulse-fixed 3s ease-in-out infinite;
+                  }
+                `}</style>
+
+                                {/* 左側說明文字 */}
+                                <div className="w-full md:w-2/5 lg:w-1/3 bg-black/30 rounded-2xl p-6 border border-white/10 flex flex-col h-full min-h-0 justify-center">
+                                    <h2 className="text-3xl md:text-4xl font-black text-yellow-400 mb-6 flex items-center">
+                                        <Sun className="w-8 h-8 md:w-10 md:h-10 mr-3 text-yellow-400" /> 太空防曬霜
+                                    </h2>
+                                    <div className="flex-1 overflow-y-auto">
+                                        <p className="text-xl md:text-2xl text-slate-200 leading-relaxed font-bold mb-6">
+                                            從神舟十二號起，神舟系列飛船都塗上了一身銀閃閃的新型塗層，這是一款神奇的「太空防曬霜」——<span className="text-yellow-300">低吸收型熱控塗層</span>。
+                                        </p>
+                                        <p className="text-xl md:text-2xl text-slate-200 leading-relaxed font-bold">
+                                            塗層材料自身具有較低的太陽光吸收特性。如圖所示，當太陽熱輻射射向它時，<span className="text-orange-400">大部分輻射會被反射</span>，只有<span className="text-red-400">極少部分能被銀色物料吸收</span>，可有效減弱溫度升高。
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* 右側 SVG 動畫顯示區 */}
+                                <div className="w-full md:w-3/5 lg:w-2/3 bg-slate-950 rounded-2xl border-4 border-slate-700 relative overflow-hidden flex items-center justify-center min-h-[300px] shadow-inner p-2">
+                                    {/* 背景星空發光 */}
+                                    <div className="absolute inset-0 opacity-10 bg-[radial-gradient(circle_at_center,_var(--tw-gradient-stops))] from-yellow-500 to-transparent pointer-events-none"></div>
+
+                                    <svg viewBox="0 0 800 450" className="w-full h-full relative z-10 max-h-[90%] select-none">
+                                        <defs>
+                                            <pattern id="grid-rad" width="40" height="40" patternUnits="userSpaceOnUse">
+                                                <path d="M 40 0 L 0 0 0 40" fill="none" stroke="rgba(255, 255, 255, 0.05)" strokeWidth="1" />
+                                            </pattern>
+                                            <filter id="glow-sun"><feGaussianBlur stdDeviation="8" result="blur" /><feComposite in="SourceGraphic" in2="blur" operator="over" /></filter>
+                                            <filter id="glow-incident"><feGaussianBlur stdDeviation="4" result="blur" /><feComposite in="SourceGraphic" in2="blur" operator="over" /></filter>
+
+                                            {/* 太陽漸層 */}
+                                            <radialGradient id="sun-grad" cx="50%" cy="50%" r="50%">
+                                                <stop offset="0%" stopColor="#fef08a" />
+                                                <stop offset="50%" stopColor="#f97316" />
+                                                <stop offset="100%" stopColor="#dc2626" />
+                                            </radialGradient>
+
+                                            {/* 銀色塗層漸層 */}
+                                            <linearGradient id="silver-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                                                <stop offset="0%" stopColor="#f8fafc" />
+                                                <stop offset="50%" stopColor="#94a3b8" />
+                                                <stop offset="100%" stopColor="#64748b" />
+                                            </linearGradient>
+                                        </defs>
+                                        <rect width="100%" height="100%" fill="url(#grid-rad)" />
+
+                                        {/* 太空背景 */}
+                                        <text x="30" y="40" fill="#64748b" className="text-sm font-black tracking-widest">OUTER SPACE (VACUUM)</text>
+
+                                        {/* 太陽 (使用修正後的 CSS 動畫定位，完美置中並保留安全邊距) */}
+                                        <g className="animate-sun-fixed">
+                                            <circle cx="0" cy="0" r="80" fill="url(#sun-grad)" filter="url(#glow-sun)" />
+                                            <circle cx="0" cy="0" r="60" fill="#fef08a" />
+                                            <text x="0" y="5" fill="#9a3412" fontSize="24" fontWeight="black" textAnchor="middle">太陽</text>
+                                        </g>
+
+                                        {/* 銀色反光物料 (太空船外殼 - 右側) */}
+                                        <g transform="translate(550, 0)">
+                                            {/* 弧形外殼 */}
+                                            <path d="M 0 50 Q -80 225 0 400 L 250 400 L 250 50 Z" fill="url(#silver-grad)" stroke="#ffffff" strokeWidth="4" shadow="lg" />
+                                            {/* 內部結構線條 */}
+                                            <path d="M 30 50 Q -50 225 30 400" fill="none" stroke="#64748b" strokeWidth="2" strokeDasharray="10 5" />
+                                            <path d="M 60 50 Q -20 225 60 400" fill="none" stroke="#475569" strokeWidth="2" strokeDasharray="10 5" />
+
+                                            <g transform="translate(15, 225)">
+                                                <Shield className="w-12 h-12 text-slate-100 absolute -translate-x-1/2 -translate-y-1/2" style={{ transform: 'translate(-24px, -60px)' }} />
+                                                <text x="0" y="10" fill="#1e293b" fontSize="24" fontWeight="black" textAnchor="middle">銀閃閃</text>
+                                                <text x="0" y="40" fill="#1e293b" fontSize="24" fontWeight="black" textAnchor="middle">新型塗層</text>
+                                            </g>
+                                        </g>
+
+                                        {/* 輻射動畫線條 */}
+
+                                        {/* 1. 入射輻射 (太陽邊緣 335 發射，精確貼齊塗層表面 522) */}
+                                        <g filter="url(#glow-incident)">
+                                            {/* 上方射線 */}
+                                            <path d="M 335 190 L 522 120" fill="none" stroke="#f97316" strokeWidth="12" strokeLinecap="round" className="animate-incident" />
+                                            {/* 下方射線 */}
+                                            <path d="M 335 260 L 522 330" fill="none" stroke="#f97316" strokeWidth="12" strokeLinecap="round" className="animate-incident" />
+
+                                            {/* 入射文字標籤 */}
+                                            <rect x="360" y="210" width="120" height="30" rx="8" fill="rgba(249, 115, 22, 0.9)" stroke="#c2410c" />
+                                            <text x="420" y="231" fill="#ffffff" fontSize="16" fontWeight="bold" textAnchor="middle">太陽熱輻射</text>
+                                        </g>
+
+                                        {/* 2. 反射輻射 (塗層 522 -> 太空) */}
+                                        <g filter="url(#glow-incident)">
+                                            {/* 上方反射 */}
+                                            <path d="M 522 120 L 320 30" fill="none" stroke="#fef08a" strokeWidth="10" strokeLinecap="round" className="animate-reflect" />
+                                            {/* 下方反射 */}
+                                            <path d="M 522 330 L 320 420" fill="none" stroke="#fef08a" strokeWidth="10" strokeLinecap="round" className="animate-reflect" />
+
+                                            {/* 反射文字標籤 */}
+                                            <rect x="370" y="60" width="140" height="30" rx="8" fill="rgba(253, 224, 71, 0.95)" stroke="#ca8a04" />
+                                            <text x="440" y="81" fill="#713f12" fontSize="16" fontWeight="900" textAnchor="middle">大部分被反射</text>
+                                        </g>
+
+                                        {/* 3. 吸收輻射 (穿透塗層表面) */}
+                                        <g>
+                                            {/* 上方吸收 */}
+                                            <path d="M 522 120 L 574 110" fill="none" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" className="animate-absorb" />
+                                            {/* 下方吸收 */}
+                                            <path d="M 522 330 L 574 340" fill="none" stroke="#ef4444" strokeWidth="3" strokeLinecap="round" className="animate-absorb" />
+
+                                            {/* 吸收文字標籤 */}
+                                            <rect x="580" y="270" width="160" height="30" rx="8" fill="rgba(220, 38, 38, 0.95)" stroke="#991b1b" />
+                                            <text x="660" y="291" fill="#ffffff" fontSize="15" fontWeight="bold" textAnchor="middle">極少部分被吸收</text>
+                                        </g>
+
+                                    </svg>
+                                </div>
+                            </div>
+                        )}
+
+                    </div>
+                </div>
+            );
+        }
+
+        const currentQ = QUESTIONS[currentIdx];
+
+        // --- 畫面 4：遊戲本體畫面 ---
+        return (
+            <div className="h-screen w-full flex flex-col bg-gray-100 overflow-hidden select-none" style={fontStyle}>
+
+                <div className="h-2/5 md:h-1/3 bg-white shadow-xl z-10 flex flex-col rounded-b-3xl relative">
+                    <div className="flex justify-between items-center p-4 md:p-6 pb-0">
+                        <div className="flex items-center space-x-4">
+                            <div className="text-xl md:text-2xl font-bold text-gray-400 bg-gray-100 px-4 py-2 rounded-full">
+                                第 {currentIdx + 1} / {QUESTIONS.length} 題
+                            </div>
+                            {pickedStudent && (
+                                <div className="text-xl md:text-2xl font-bold text-blue-600 bg-blue-100 px-4 py-2 rounded-full flex items-center">
+                                    <UserPlus className="w-6 h-6 mr-2" />
+                                    {pickedStudent} 號同學
+                                </div>
+                            )}
+                        </div>
+                        <div className="text-xl md:text-2xl font-bold text-yellow-600 bg-yellow-100 px-4 py-2 rounded-full flex items-center">
+                            <Timer className="w-6 h-6 mr-2" />
+                            {timeLeft} 秒
+                        </div>
+                    </div>
+
+                    <div className="w-full bg-gray-200 h-2 md:h-3 mt-4">
+                        <div
+                            className={`h-full transition-all duration-1000 ease-linear ${timeLeft > 3 ? 'bg-yellow-400' : 'bg-red-500'}`}
+                            style={{ width: `${(timeLeft / TIME_PER_QUESTION) * 100}%` }}
+                        />
+                    </div>
+
+                    <div className="flex-1 flex items-center justify-center p-4">
+                        <h2 className="text-3xl md:text-5xl lg:text-6xl font-black text-center text-gray-800 leading-tight">
+                            {currentQ?.q || ""}
+                        </h2>
+                    </div>
+                </div>
+
+                <div className="flex-1 flex flex-col md:flex-row p-4 md:p-6 gap-4 md:gap-6 bg-gray-100">
+                    <button
+                        onClick={() => handleAnswer('left')}
+                        disabled={feedback !== null}
+                        className={`
+            flex-1 rounded-3xl md:rounded-[3rem] flex flex-col items-center justify-center p-6
+            transition-all duration-200 transform active:scale-95
+            shadow-[0_12px_0_rgb(30,58,138)] hover:shadow-[0_8px_0_rgb(30,58,138)] hover:translate-y-1 active:translate-y-3 active:shadow-none
+            ${selectedSide === 'left' && feedback === 'correct' ? 'bg-green-500 shadow-[0_12px_0_rgb(21,128,61)]' : ''}
+            ${selectedSide === 'left' && feedback === 'wrong' ? 'bg-red-500 shadow-[0_12px_0_rgb(153,27,27)]' : ''}
+            ${feedback === null ? 'bg-blue-500' : (selectedSide !== 'left' ? 'bg-blue-300 opacity-50 cursor-not-allowed shadow-[0_12px_0_rgb(147,197,253)]' : '')}
+          `}
+                    >
+                        <span className="text-5xl md:text-7xl font-black text-white drop-shadow-md">
+                            {currentQ?.left || ""}
+                        </span>
+                        {selectedSide === 'left' && feedback === 'correct' && <Check className="w-20 h-20 text-white mt-4 animate-bounce" strokeWidth={4} />}
+                        {selectedSide === 'left' && feedback === 'wrong' && <X className="w-20 h-20 text-white mt-4 animate-bounce" strokeWidth={4} />}
+                    </button>
+
+                    <button
+                        onClick={() => handleAnswer('right')}
+                        disabled={feedback !== null}
+                        className={`
+            flex-1 rounded-3xl md:rounded-[3rem] flex flex-col items-center justify-center p-6
+            transition-all duration-200 transform active:scale-95
+            shadow-[0_12px_0_rgb(159,18,57)] hover:shadow-[0_8px_0_rgb(159,18,57)] hover:translate-y-1 active:translate-y-3 active:shadow-none
+            ${selectedSide === 'right' && feedback === 'correct' ? 'bg-green-500 shadow-[0_12px_0_rgb(21,128,61)]' : ''}
+            ${selectedSide === 'right' && feedback === 'wrong' ? 'bg-red-500 shadow-[0_12px_0_rgb(153,27,27)]' : ''}
+            ${feedback === null ? 'bg-rose-500' : (selectedSide !== 'right' ? 'bg-rose-300 opacity-50 cursor-not-allowed shadow-[0_12px_0_rgb(253,164,175)]' : '')}
+          `}
+                    >
+                        <span className="text-5xl md:text-7xl font-black text-white drop-shadow-md">
+                            {currentQ?.right || ""}
+                        </span>
+                        {selectedSide === 'right' && feedback === 'correct' && <Check className="w-20 h-20 text-white mt-4 animate-bounce" strokeWidth={4} />}
+                        {selectedSide === 'right' && feedback === 'wrong' && <X className="w-20 h-20 text-white mt-4 animate-bounce" strokeWidth={4} />}
+                    </button>
+                </div>
+
+                {feedback === 'timeout' && (
+                    <div className="absolute inset-0 flex items-center justify-center z-50 pointer-events-none">
+                        <div className="bg-red-600 text-white text-6xl font-black px-12 py-8 rounded-3xl shadow-2xl animate-bounce transform -rotate-12 border-8 border-white">
+                            時間到！ ⏰
+                        </div>
+                    </div>
+                )}
+
+            </div>
+        );
+    }
+
+        import { createRoot } from 'react-dom/client';
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+
+</html>
